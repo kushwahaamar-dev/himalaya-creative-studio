@@ -1,6 +1,12 @@
 const STUDIO_EMAIL = "Himalayacreativestudio@gmail.com";
 const STUDIO_WHATSAPP = "447467604323";
 
+const LIMITS = Object.freeze({
+  nameMin: 2, nameMax: 100, companyMax: 120, emailMax: 254, phoneMax: 32,
+  serviceMax: 64, messageMin: 8, messageMax: 1200,
+  mailtoMaxUrl: 1950, waMaxUrl: 3900, submitCooldownMs: 1500
+});
+
 const SERVICES = {
   consultancy: {
     title: "Business Development & Consultancy",
@@ -64,209 +70,291 @@ const SERVICES = {
   }
 };
 
-function selectServiceAndScroll(serviceName, prefillMessage) {
-  const select = document.getElementById("client-service");
-  const messageEl = document.getElementById("client-message");
-  const form = document.getElementById("consultation-form");
-  const confirmation = document.getElementById("form-confirmation");
+const SERVICE_TITLES = new Set(Object.values(SERVICES).map((s) => s.title));
+const DEFAULT_SERVICE = SERVICES.consultancy.title;
+const MAILTO_PREFIX = `mailto:${STUDIO_EMAIL}?subject=`;
+const WA_PREFIX = `https://wa.me/${STUDIO_WHATSAPP}?text=`;
 
-  if (confirmation && form) {
-    confirmation.classList.remove("is-visible");
-    form.style.display = "block";
-  }
+const UNSAFE_SINGLE_RE = /[\u0000-\u001f\u007f]|\s{2,}/;
+const UNSAFE_SINGLE_ALL_RE = /[\u0000-\u001f\u007f\s]+/g;
+const UNSAFE_MULTI_RE = /[\u0000-\u0009\u000b-\u001f\u007f]/;
+const CTRL_MULTI_ALL_RE = /[\u0000-\u0009\u000b\u000c\u000e-\u001f\u007f]+/g;
+const CRLF_RE = /\r\n?/g;
+const EMAIL_RE = /^[^\s@.]+(?:\.[^\s@.]+)*@[^\s@.]+(?:\.[^\s@.]+)+$/;
 
-  if (select) {
-    const match = [...select.options].find((o) => o.value === serviceName);
-    if (match) select.value = serviceName;
-  }
-
-  if (prefillMessage && messageEl) {
-    messageEl.value = prefillMessage;
-  }
-
-  document.getElementById("contact")?.scrollIntoView({ behavior: "smooth" });
-  setTimeout(() => document.getElementById("client-name")?.focus(), 420);
+function sanitizeSingleLine(raw, maxLen) {
+  if (typeof raw !== "string") return "";
+  let s = raw.trim();
+  if (UNSAFE_SINGLE_RE.test(s)) s = s.replace(UNSAFE_SINGLE_ALL_RE, " ").trim();
+  return s.length > maxLen ? s.slice(0, maxLen).trimEnd() : s;
 }
 
-function initMobileMenu() {
-  const toggle = document.getElementById("menu-toggle");
-  const drawer = document.getElementById("mobile-drawer");
-  if (!toggle || !drawer) return;
+function sanitizeMultiline(raw, maxLen) {
+  if (typeof raw !== "string") return "";
+  let s = raw.trim();
+  if (UNSAFE_MULTI_RE.test(s)) s = s.replace(CRLF_RE, "\n").replace(CTRL_MULTI_ALL_RE, "").trim();
+  return s.length > maxLen ? s.slice(0, maxLen).trimEnd() : s;
+}
 
-  const setOpen = (open) => {
-    drawer.classList.toggle("is-open", open);
-    drawer.setAttribute("aria-hidden", String(!open));
-    toggle.setAttribute("aria-expanded", String(open));
-    document.body.style.overflow = open ? "hidden" : "";
+function isValidEmail(email) {
+  return email.length <= LIMITS.emailMax && EMAIL_RE.test(email);
+}
+
+function clampEncodedUrl(prefix, encoded, maxLen) {
+  const budget = maxLen - prefix.length;
+  if (budget <= 0) return prefix;
+  if (encoded.length <= budget) return prefix + encoded;
+  let cut = budget;
+  if (cut >= 1 && encoded.charCodeAt(cut - 1) === 37) cut -= 1;
+  else if (cut >= 2 && encoded.charCodeAt(cut - 2) === 37) cut -= 2;
+  return prefix + encoded.slice(0, cut);
+}
+
+function validateInquiry(raw) {
+  const name = sanitizeSingleLine(raw?.name, LIMITS.nameMax);
+  const company = sanitizeSingleLine(raw?.company, LIMITS.companyMax) || "Not specified";
+  const email = sanitizeSingleLine(raw?.email, LIMITS.emailMax);
+  const phone = sanitizeSingleLine(raw?.phone, LIMITS.phoneMax) || "Not specified";
+  const rawService = sanitizeSingleLine(raw?.service, LIMITS.serviceMax);
+  const service = SERVICE_TITLES.has(rawService) ? rawService : "";
+  const message = sanitizeMultiline(raw?.message, LIMITS.messageMax);
+
+  const errors = { name: "", email: "", message: "", service: "" };
+  let ok = true;
+  if (name.length < LIMITS.nameMin) {
+    errors.name = "Please enter your name.";
+    ok = false;
+  }
+  if (!isValidEmail(email)) {
+    errors.email = "Please enter a valid email address.";
+    ok = false;
+  }
+  if (message.length < LIMITS.messageMin) {
+    errors.message = "Please share a short note about your goals.";
+    ok = false;
+  }
+  if (!service) {
+    errors.service = "Please select a valid service.";
+    ok = false;
+  }
+  return { ok, errors, data: { name, company, email, phone, service: service || DEFAULT_SERVICE, message } };
+}
+
+function buildInquiryDispatch(data) {
+  const briefText =
+    `Inquiry — Himalaya Creative Studio Ltd\nName: ${data.name}\nCompany: ${data.company}\n` +
+    `Email: ${data.email}\nPhone: ${data.phone}\nService: ${data.service}\n\n${data.message}`;
+  const label = data.company !== "Not specified" ? data.company : data.name;
+  const subject = encodeURIComponent(`Consultation: ${data.service} (${label})`);
+  const body = encodeURIComponent(briefText);
+  return {
+    briefText,
+    mailtoHref: clampEncodedUrl(`${MAILTO_PREFIX}${subject}&body=`, body, LIMITS.mailtoMaxUrl),
+    waHref: clampEncodedUrl(WA_PREFIX, body, LIMITS.waMaxUrl)
   };
-
-  toggle.addEventListener("click", () => setOpen(!drawer.classList.contains("is-open")));
-  drawer.querySelectorAll("[data-drawer-link]").forEach((link) => {
-    link.addEventListener("click", () => setOpen(false));
-  });
 }
 
-function initCopyEmail() {
-  const btn = document.getElementById("copy-email-btn");
-  if (!btn) return;
-  btn.addEventListener("click", async () => {
-    try {
-      await navigator.clipboard.writeText(STUDIO_EMAIL);
-    } catch {
-      const ta = document.createElement("textarea");
-      ta.value = STUDIO_EMAIL;
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand("copy");
-      ta.remove();
+function createRateLimiter(cooldownMs = LIMITS.submitCooldownMs) {
+  let lastAcceptedAt = -Infinity;
+  return {
+    allow(now = Date.now()) {
+      if (now - lastAcceptedAt < cooldownMs) return false;
+      lastAcceptedAt = now;
+      return true;
+    },
+    reset() {
+      lastAcceptedAt = -Infinity;
     }
-    btn.textContent = "Copied";
-    setTimeout(() => {
-      btn.textContent = "Copy email";
-    }, 2000);
-  });
+  };
 }
 
-function initServiceDrawer() {
-  const modal = document.getElementById("service-modal");
-  const closeBtn = document.getElementById("modal-close");
-  const titleEl = document.getElementById("modal-title");
-  const descEl = document.getElementById("modal-desc");
-  const listEl = document.getElementById("modal-list");
-  const inquireBtn = document.getElementById("modal-inquire-btn");
+function createOverlayController({ setMobileUI, setModalUI, setScrollLocked }) {
+  const state = { mobileOpen: false, modalOpen: false };
+  const sync = () => {
+    setMobileUI(state.mobileOpen);
+    setModalUI(state.modalOpen);
+    setScrollLocked(state.mobileOpen || state.modalOpen);
+  };
+  return {
+    state,
+    setMobile(open) {
+      state.mobileOpen = Boolean(open);
+      if (state.mobileOpen) state.modalOpen = false;
+      sync();
+    },
+    openModal() {
+      state.mobileOpen = false;
+      state.modalOpen = true;
+      sync();
+    },
+    closeModal() {
+      state.modalOpen = false;
+      sync();
+    },
+    closeAll() {
+      state.mobileOpen = false;
+      state.modalOpen = false;
+      sync();
+    }
+  };
+}
+
+const copyTimers = new WeakMap();
+
+async function copyTextWithFeedback(text, btn, defaultLabel) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+  }
+  btn.textContent = "Copied";
+  clearTimeout(copyTimers.get(btn));
+  copyTimers.set(btn, setTimeout(() => { btn.textContent = defaultLabel; }, 2000));
+}
+
+function initApp() {
+  const $ = (id) => document.getElementById(id);
+  const drawer = $("mobile-drawer");
+  const toggle = $("menu-toggle");
+  const modal = $("service-modal");
+  const closeBtn = $("modal-close");
+  const titleEl = $("modal-title");
+  const descEl = $("modal-desc");
+  const listEl = $("modal-list");
+  const inquireBtn = $("modal-inquire-btn");
+  const form = $("consultation-form");
+  const confirmation = $("form-confirmation");
+  const serviceSelect = $("client-service");
+  const nameInput = $("client-name");
+  const companyInput = $("client-company");
+  const emailInput = $("client-email");
+  const phoneInput = $("client-phone");
+  const messageInput = $("client-message");
+
+  const overlays = createOverlayController({
+    setMobileUI(open) {
+      if (!drawer || !toggle) return;
+      drawer.classList.toggle("is-open", open);
+      drawer.setAttribute("aria-hidden", String(!open));
+      toggle.setAttribute("aria-expanded", String(open));
+    },
+    setModalUI(open) {
+      if (!modal) return;
+      modal.classList.toggle("is-open", open);
+      modal.setAttribute("aria-hidden", String(!open));
+    },
+    setScrollLocked(locked) {
+      document.body.style.overflow = locked ? "hidden" : "";
+    }
+  });
+
+  if (toggle && drawer) {
+    toggle.addEventListener("click", () => overlays.setMobile(!overlays.state.mobileOpen));
+    drawer.querySelectorAll("[data-drawer-link]").forEach((link) => {
+      link.addEventListener("click", () => overlays.setMobile(false));
+    });
+  }
+
+  const copyEmailBtn = $("copy-email-btn");
+  copyEmailBtn?.addEventListener("click", () => copyTextWithFeedback(STUDIO_EMAIL, copyEmailBtn, "Copy email"));
 
   let activeTitle = "";
-
-  const close = () => {
-    if (!modal) return;
-    modal.classList.remove("is-open");
-    modal.setAttribute("aria-hidden", "true");
-    document.body.style.overflow = "";
-  };
-
-  const open = (key) => {
+  const openService = (key) => {
     const svc = SERVICES[key];
     if (!svc || !modal) return;
     activeTitle = svc.title;
     titleEl.textContent = svc.title;
     descEl.textContent = svc.desc;
-    listEl.innerHTML = svc.deliverables.map((item) => `<li>— ${item}</li>`).join("");
-    modal.classList.add("is-open");
-    modal.setAttribute("aria-hidden", "false");
-    document.body.style.overflow = "hidden";
+    const frag = document.createDocumentFragment();
+    for (const item of svc.deliverables) {
+      const li = document.createElement("li");
+      li.textContent = `— ${item}`;
+      frag.appendChild(li);
+    }
+    listEl.replaceChildren(frag);
+    overlays.openModal();
     closeBtn?.focus();
   };
 
   document.querySelectorAll("[data-service-key]").forEach((btn) => {
-    btn.addEventListener("click", () => open(btn.getAttribute("data-service-key")));
+    btn.addEventListener("click", () => openService(btn.getAttribute("data-service-key")));
   });
+
+  const showForm = () => {
+    confirmation?.classList.remove("is-visible");
+    if (form) form.style.display = "block";
+  };
 
   inquireBtn?.addEventListener("click", () => {
-    close();
-    selectServiceAndScroll(activeTitle, `I would like to explore ${activeTitle} for my business.`);
+    overlays.closeModal();
+    showForm();
+    if (serviceSelect && SERVICE_TITLES.has(activeTitle)) serviceSelect.value = activeTitle;
+    if (messageInput && activeTitle) {
+      messageInput.value = `I would like to explore ${activeTitle} for my business.`;
+    }
+    $("contact")?.scrollIntoView({ behavior: "smooth" });
+    setTimeout(() => nameInput?.focus(), 420);
   });
 
-  closeBtn?.addEventListener("click", close);
-  modal?.addEventListener("click", (e) => {
-    if (e.target === modal) close();
-  });
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") close();
-  });
-}
-
-function initForm() {
-  const form = document.getElementById("consultation-form");
-  const confirmation = document.getElementById("form-confirmation");
-  const previewEl = document.getElementById("brief-preview");
-  const emailLink = document.getElementById("send-email-link");
-  const waLink = document.getElementById("send-whatsapp-link");
-  const copyBtn = document.getElementById("copy-brief-btn");
-  const editBtn = document.getElementById("edit-brief-btn");
+  closeBtn?.addEventListener("click", () => overlays.closeModal());
+  modal?.addEventListener("click", (e) => { if (e.target === modal) overlays.closeModal(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") overlays.closeAll(); });
 
   if (!form || !confirmation) return;
-
+  const previewEl = $("brief-preview");
+  const emailLink = $("send-email-link");
+  const waLink = $("send-whatsapp-link");
+  const copyBriefBtn = $("copy-brief-btn");
+  const editBriefBtn = $("edit-brief-btn");
+  const errName = $("err-name");
+  const errEmail = $("err-email");
+  const errMessage = $("err-message");
+  const limiter = createRateLimiter();
   let briefText = "";
 
   form.addEventListener("submit", (e) => {
     e.preventDefault();
-    const name = document.getElementById("client-name").value.trim();
-    const company = document.getElementById("client-company").value.trim() || "Not specified";
-    const email = document.getElementById("client-email").value.trim();
-    const phone = document.getElementById("client-phone").value.trim() || "Not specified";
-    const service = document.getElementById("client-service").value;
-    const message = document.getElementById("client-message").value.trim();
-
-    const errName = document.getElementById("err-name");
-    const errEmail = document.getElementById("err-email");
-    const errMessage = document.getElementById("err-message");
-
-    errName.textContent = "";
-    errEmail.textContent = "";
-    errMessage.textContent = "";
-
-    let ok = true;
-    if (name.length < 2) {
-      errName.textContent = "Please enter your name.";
-      ok = false;
+    const res = validateInquiry({
+      name: nameInput.value,
+      company: companyInput.value,
+      email: emailInput.value,
+      phone: phoneInput.value,
+      service: serviceSelect.value,
+      message: messageInput.value
+    });
+    errName.textContent = res.errors.name;
+    errEmail.textContent = res.errors.email;
+    errMessage.textContent = res.errors.message;
+    if (!res.ok) return;
+    if (!limiter.allow()) {
+      errMessage.textContent = "Please wait a moment before submitting again.";
+      return;
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      errEmail.textContent = "Please enter a valid email address.";
-      ok = false;
-    }
-    if (message.length < 8) {
-      errMessage.textContent = "Please share a short note about your goals.";
-      ok = false;
-    }
-    if (!ok) return;
 
-    briefText = [
-      `Inquiry — Himalaya Creative Studio Ltd`,
-      `Name: ${name}`,
-      `Company: ${company}`,
-      `Email: ${email}`,
-      `Phone: ${phone}`,
-      `Service: ${service}`,
-      ``,
-      message
-    ].join("\n");
-
+    const dispatch = buildInquiryDispatch(res.data);
+    briefText = dispatch.briefText;
     previewEl.textContent = briefText;
-    const subject = encodeURIComponent(`Consultation: ${service} (${company !== "Not specified" ? company : name})`);
-    const body = encodeURIComponent(briefText);
-    emailLink.href = `mailto:${STUDIO_EMAIL}?subject=${subject}&body=${body}`;
-    waLink.href = `https://wa.me/${STUDIO_WHATSAPP}?text=${body}`;
-
+    emailLink.href = dispatch.mailtoHref;
+    waLink.href = dispatch.waHref;
     form.style.display = "none";
     confirmation.classList.add("is-visible");
   });
 
-  copyBtn?.addEventListener("click", async () => {
-    try {
-      await navigator.clipboard.writeText(briefText);
-    } catch {
-      const ta = document.createElement("textarea");
-      ta.value = briefText;
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand("copy");
-      ta.remove();
-    }
-    copyBtn.textContent = "Copied";
-    setTimeout(() => {
-      copyBtn.textContent = "Copy brief";
-    }, 2000);
-  });
-
-  editBtn?.addEventListener("click", () => {
-    confirmation.classList.remove("is-visible");
-    form.style.display = "block";
-  });
+  copyBriefBtn?.addEventListener("click", () => copyTextWithFeedback(briefText, copyBriefBtn, "Copy brief"));
+  editBriefBtn?.addEventListener("click", () => { showForm(); limiter.reset(); });
 }
 
-document.addEventListener("DOMContentLoaded", () => {
-  initMobileMenu();
-  initCopyEmail();
-  initServiceDrawer();
-  initForm();
-});
+if (typeof document !== "undefined") document.addEventListener("DOMContentLoaded", initApp);
+
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = {
+    STUDIO_EMAIL, STUDIO_WHATSAPP, LIMITS, SERVICES, SERVICE_TITLES,
+    sanitizeSingleLine, sanitizeMultiline, isValidEmail, clampEncodedUrl,
+    validateInquiry, buildInquiryDispatch, createRateLimiter, createOverlayController
+  };
+}

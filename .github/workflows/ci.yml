@@ -17,5 +17,5 @@ jobs:
         run: |
           node --check app.js
           node --check scripts/verify-deployments.mjs
-      - name: Run site integrity tests
-        run: node --test tests/site.test.mjs
+      - name: Run site integrity and property tests
+        run: node --test tests/*.test.mjs

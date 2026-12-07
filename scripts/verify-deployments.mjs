@@ -39,31 +39,25 @@ try {
 
     if (i === 0) {
       await page.screenshot({ path: "/tmp/himalaya-minimal/1-hero.jpg", quality: 88 });
-      await page.eval("document.getElementById('services')?.scrollIntoView({ behavior: 'instant' })");
-      await sleep(350);
-      await page.screenshot({ path: "/tmp/himalaya-minimal/2-services.jpg", quality: 88 });
-      await page.eval("document.getElementById('mission')?.scrollIntoView({ behavior: 'instant' })");
-      await sleep(350);
-      await page.screenshot({ path: "/tmp/himalaya-minimal/3-mission-contact.jpg", quality: 88 });
+      for (const [id, file] of [["services", "2-services.jpg"], ["mission", "3-mission-contact.jpg"]]) {
+        await page.eval(`document.getElementById('${id}')?.scrollIntoView({ behavior: 'instant' })`);
+        await sleep(350);
+        await page.screenshot({ path: `/tmp/himalaya-minimal/${file}`, quality: 88 });
+      }
       await page.eval("window.scrollTo({ top: document.body.scrollHeight, behavior: 'instant' })");
       await sleep(350);
       await page.screenshot({ path: "/tmp/himalaya-minimal/4-footer.jpg", quality: 88 });
       await page.eval("document.querySelector('[data-service-key=\"operations\"]')?.click()");
       await sleep(350);
       await page.screenshot({ path: "/tmp/himalaya-minimal/5-drawer.jpg", quality: 88 });
-      await page.eval("document.getElementById('modal-close-btn')?.click()");
+      await page.eval("document.getElementById('modal-close')?.click()");
       await page.eval("window.scrollTo({ top: 0, behavior: 'instant' })");
       await sleep(200);
     }
 
     const check = await page.eval(`(() => {
       const text = document.body.innerText;
-      const hasAddress = text.includes("16 Dimond Close, E7 0HZ, London, UK");
-      const hasPhone = text.includes("07467 604323");
-      const hasEmail = text.includes("Himalayacreativestudio@gmail.com");
-      const requiredServices = ${JSON.stringify(REQUIRED_SERVICES)};
-      const missingServices = requiredServices.filter((s) => !text.includes(s));
-
+      const missingServices = ${JSON.stringify(REQUIRED_SERVICES)}.filter((s) => !text.includes(s));
       const servicesSection = document.getElementById("services");
       const scrollMargin = servicesSection ? getComputedStyle(servicesSection).scrollMarginTop : "";
 
@@ -80,30 +74,26 @@ try {
       document.getElementById("client-phone").value = "07467604323";
       document.getElementById("client-message").value = "Looking for operational and growth advisory in Q3.";
       document.getElementById("consultation-form").dispatchEvent(new Event("submit", { cancelable: true }));
-      const confirmVisible = document.getElementById("form-confirmation")?.classList.contains("is-visible");
+
       const emailHref = document.getElementById("send-email-link")?.getAttribute("href") || "";
       const waHref = document.getElementById("send-whatsapp-link")?.getAttribute("href") || "";
 
-      const brokenImages = [...document.images].filter((img) => img.complete && img.naturalWidth === 0).length;
-      const overflowX = document.documentElement.scrollWidth - window.innerWidth;
-      const wordCount = text.trim().split(/\\s+/).filter(Boolean).length;
-
       return {
-        hasAddress,
-        hasPhone,
-        hasEmail,
+        hasAddress: text.includes("16 Dimond Close, E7 0HZ, London, UK"),
+        hasPhone: text.includes("07467 604323"),
+        hasEmail: text.includes("Himalayacreativestudio@gmail.com"),
         missingServices,
         scrollMargin,
         modalOpen,
         modalTitle,
         modalClosed,
         selectedAfterModal,
-        confirmVisible,
+        confirmVisible: document.getElementById("form-confirmation")?.classList.contains("is-visible"),
         emailHrefValid: emailHref.startsWith("mailto:Himalayacreativestudio@gmail.com?subject="),
         waHrefValid: waHref.startsWith("https://wa.me/447467604323?text="),
-        brokenImages,
-        overflowX,
-        wordCount,
+        brokenImages: [...document.images].filter((img) => img.complete && img.naturalWidth === 0).length,
+        overflowX: document.documentElement.scrollWidth - window.innerWidth,
+        wordCount: text.trim().split(/\\s+/).filter(Boolean).length,
       };
     })()`);
 
@@ -134,26 +124,27 @@ try {
 
       if (i === 0 && vp.name === "mobile-390") {
         await vpPage.screenshot({ path: "/tmp/himalaya-minimal/6-mobile-hero.jpg", quality: 88 });
-        await vpPage.eval("document.getElementById('services')?.scrollIntoView({ behavior: 'instant' })");
-        await sleep(300);
-        await vpPage.screenshot({ path: "/tmp/himalaya-minimal/7-mobile-services.jpg", quality: 88 });
-        await vpPage.eval("document.getElementById('contact')?.scrollIntoView({ behavior: 'instant' })");
-        await sleep(300);
-        await vpPage.screenshot({ path: "/tmp/himalaya-minimal/8-mobile-contact.jpg", quality: 88 });
+        for (const [id, file] of [["services", "7-mobile-services.jpg"], ["contact", "8-mobile-contact.jpg"]]) {
+          await vpPage.eval(`document.getElementById('${id}')?.scrollIntoView({ behavior: 'instant' })`);
+          await sleep(300);
+          await vpPage.screenshot({ path: `/tmp/himalaya-minimal/${file}`, quality: 88 });
+        }
         await vpPage.eval("window.scrollTo({ top: 0, behavior: 'instant' })");
         await sleep(200);
       }
 
       const vpCheck = await vpPage.eval(`(() => {
         const overflowX = document.documentElement.scrollWidth - window.innerWidth;
-        const wideEls = [...document.querySelectorAll("body *")]
-          .filter((el) => {
-            const st = getComputedStyle(el);
-            if (st.display === "none" || st.visibility === "hidden") return false;
-            const r = el.getBoundingClientRect();
-            return r.width > 0 && r.height > 0 && r.right > window.innerWidth + 1.5;
-          })
-          .map((el) => ({ tag: el.tagName, cls: el.className, right: Math.round(el.getBoundingClientRect().right) }));
+        const wideEls = [];
+        for (const el of document.querySelectorAll("body *")) {
+          const st = getComputedStyle(el);
+          if (st.display === "none" || st.visibility === "hidden") continue;
+          const r = el.getBoundingClientRect();
+          if (r.width > 0 && r.height > 0 && r.right > window.innerWidth + 1.5) {
+            wideEls.push({ tag: el.tagName, cls: el.className, right: Math.round(r.right) });
+            if (wideEls.length >= 5) break;
+          }
+        }
 
         let drawerOpen = null;
         let drawerClosed = null;
@@ -163,7 +154,7 @@ try {
           document.querySelector("[data-drawer-link]")?.click();
           drawerClosed = !document.getElementById("mobile-drawer")?.classList.contains("is-open");
         }
-        return { overflowX, wideEls: wideEls.slice(0, 5), drawerOpen, drawerClosed };
+        return { overflowX, wideEls, drawerOpen, drawerClosed };
       })()`);
 
       assert.ok(vpCheck.overflowX <= 1, `${url} [${vp.name}]: overflowX=${vpCheck.overflowX}px`);
